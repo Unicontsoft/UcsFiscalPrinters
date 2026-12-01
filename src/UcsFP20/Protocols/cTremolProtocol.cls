@@ -2173,6 +2173,16 @@ Private Function pvPrintReceipt(uCtx As UcsPpdExecuteContext, uRow() As UcsPpdRo
                 GoTo QH
             End If
             If C_Lng(At(vSplit, lIndex)) = lStatusClosed Then
+                '--- resumed receipt might be already closed (e.g. out of paper on fiscal close)
+                dblTotal = 0
+                For Each vElem In Split(sVatIndexes, "|")
+                    dblTotal = dblTotal + C_Dbl(At(vSplit, vElem))
+                Next
+                If PpdIsReceiptClosed(uCtx, GetLastReceiptNo(), dblTotal) Then
+                    '--- success
+                    pvPrintReceipt = True
+                    GoTo QH
+                End If
                 pvSetLastError pvInternal(ucsErrCannotPrint)
                 GoTo QH
             End If

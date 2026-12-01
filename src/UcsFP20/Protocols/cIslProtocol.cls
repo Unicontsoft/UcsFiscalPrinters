@@ -2300,6 +2300,9 @@ Private Function pvPrintReceipt(uCtx As UcsPpdExecuteContext, uRow() As UcsPpdRo
     Dim sUnit           As String
     Dim dLastDate       As Date
     Dim dblRevTotal     As Double
+    Dim bClosed         As Boolean
+    Dim dblAmount       As Double
+    Dim dblPaid         As Double
     Dim vErr            As Variant
     
     On Error GoTo EH
@@ -2786,6 +2789,12 @@ Private Function pvPrintReceipt(uCtx As UcsPpdExecuteContext, uRow() As UcsPpdRo
                 GoTo QH
             End If
             If C_Lng(At(vSplit, lIndex)) = lStatusClosed Then
+                '--- resumed receipt might be already closed (e.g. out of paper on fiscal close)
+                If PpdIsReceiptClosed(uCtx, GetLastReceiptNo(), ParseSum(At(vSplit, lAmountIndex))) Then
+                    '--- success
+                    pvPrintReceipt = True
+                    GoTo QH
+                End If
                 pvSetLastError pvInternal(ucsErrCannotPrint)
                 GoTo QH
             End If
@@ -2819,7 +2828,7 @@ Private Function pvPrintReceipt(uCtx As UcsPpdExecuteContext, uRow() As UcsPpdRo
                         GoTo QH
                     End If
                     sData = SendCommand(eCmd, sParam, LogName:=FUNC_NAME)
-                    If LenB(sData) = 0 Then
+                    If LenB(sData) = 0 And m_uPrintData.LastErrNo <> ucsFerOutOfPaper Then
                         '--- bug: cannot pay storno with multiple rows -> send explicit pmt type and amount (TM-T810F)
                         dblTotal = ParseSum(At(vSplit, lAmountIndex)) - ParseSum(At(vSplit, lPaidIndex))
                         lIndex = pvToDevicePmtIndex(ucsFscPmtCash)
@@ -2831,7 +2840,18 @@ Private Function pvPrintReceipt(uCtx As UcsPpdExecuteContext, uRow() As UcsPpdRo
                         SendCommand eCmd, sParam, LogName:=FUNC_NAME
                     End If
                     If LenB(m_uPrintData.LastError) <> 0 Then
-                        GoTo QH
+                        If m_uPrintData.LastErrNo <> ucsFerOutOfPaper Then
+                            GoTo QH
+                        End If
+                        '--- out of paper status is set on executed payment too -> receipt must stay open with paid amount increased
+                        If Not pvGetTransactionStatus(bClosed, dblAmount, dblPaid) Then
+                            GoTo QH
+                        End If
+                        If bClosed Or dblPaid <= ParseSum(At(vSplit, lPaidIndex)) Then
+                            GoTo QH
+                        End If
+                        DebugLog FUNC_NAME, "Payment executed on out of paper, LastError=" & m_uPrintData.LastError
+                        pvSetLastError vbNullString
                     End If
                     uCtx.PmtPrinted = True
                 End If
@@ -2851,7 +2871,27 @@ Private Function pvPrintReceipt(uCtx As UcsPpdExecuteContext, uRow() As UcsPpdRo
             End If
             SendCommand eCmd, sParam, LogName:=FUNC_NAME
             If LenB(m_uPrintData.LastError) <> 0 Then
-                GoTo QH
+                If m_uPrintData.LastErrNo <> ucsFerOutOfPaper Then
+                    GoTo QH
+                End If
+                '--- out of paper status is set on executed payment or fiscal close too -> check fiscal transaction status
+                If Not pvGetTransactionStatus(bClosed, dblAmount, dblPaid) Then
+                    GoTo QH
+                End If
+                If .PmtType = 0 Then
+                    '--- fiscal close: receipt must be closed with committed receipt no
+                    If Not bClosed Then
+                        GoTo QH
+                    End If
+                    If Not PpdIsReceiptClosed(uCtx, GetLastReceiptNo(), dblAmount) Then
+                        GoTo QH
+                    End If
+                ElseIf bClosed Or dblPaid <= ParseSum(At(vSplit, lPaidIndex)) Then
+                    '--- payment: receipt must stay open with paid amount increased
+                    GoTo QH
+                End If
+                DebugLog FUNC_NAME, "Executed on out of paper, LastError=" & m_uPrintData.LastError
+                pvSetLastError vbNullString
             End If
             If eCmd <> ucsIslCmdNoop Then
                 uCtx.PmtPrinted = True
@@ -2920,6 +2960,39 @@ Private Function pvCommitReceipt(uCtx As UcsPpdExecuteContext, sAmountSum As Str
     '--- success
     pvCommitReceipt = True
 QH:
+End Function
+
+Private Function pvGetTransactionStatus(bClosed As Boolean, dblAmount As Double, dblPaid As Double) As Boolean
+    Const FUNC_NAME     As String = "pvGetTransactionStatus"
+    Const CONF_NAME     As String = "PrintReceipt"
+    Dim eCmd            As UcsIslCommandsEnum
+    Dim sParam          As String
+    Dim lIndex          As Long
+    Dim lStatusClosed   As Long
+    Dim lAmountIndex    As Long
+    Dim lPaidIndex      As Long
+    Dim vSplit          As Variant
+    
+    On Error GoTo EH
+    pvGetCommandConfig CONF_NAME, "InfoTransaction", eCmd, ucsIslCmdInfoTransaction, sParam, "T", _
+        "Index", lIndex, 0, _
+        "StatusClosed", lStatusClosed, 0, _
+        "AmountIndex", lAmountIndex, 2, _
+        "PaidIndex", lPaidIndex, 3
+    '--- use pvRawSendCommand to preserve LastError
+    vSplit = Split(pvRawSendCommand(m_oConnector, m_lCommandTimeout, eCmd, sParam, FUNC_NAME), DEF_SEP)
+    If UBound(vSplit) < lPaidIndex Then
+        GoTo QH
+    End If
+    bClosed = (C_Lng(At(vSplit, lIndex)) = lStatusClosed)
+    dblAmount = ParseSum(At(vSplit, lAmountIndex))
+    dblPaid = ParseSum(At(vSplit, lPaidIndex))
+    '--- success
+    pvGetTransactionStatus = True
+QH:
+    Exit Function
+EH:
+    RaiseError FUNC_NAME
 End Function
 
 Private Function pvPrintCgDetails(uFirstRow As UcsPpdRowData) As Boolean

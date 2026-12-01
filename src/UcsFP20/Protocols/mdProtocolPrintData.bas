@@ -457,7 +457,7 @@ Public Function PpdEndReceipt( _
             .GrpTotal(lIdx) = C_Dbl(JsonValue(oToken, "GrpTotal/" & lIdx - LBound(.GrpTotal)))
         Next
         .Paid = C_Dbl(JsonValue(oToken, "Paid"))
-        .PluCount = C_Lng(JsonValue(oToken, "Paid"))
+        .PluCount = C_Lng(JsonValue(oToken, "PluCount"))
         .PmtPrinted = C_Bool(JsonValue(oToken, "PmtPrinted"))
         .ChangePrinted = C_Bool(JsonValue(oToken, "ChangePrinted"))
         .Row = C_Lng(JsonValue(oToken, "Row"))
@@ -537,6 +537,29 @@ Public Function PpdGetTotalsByPaymentTypes(uRow() As UcsPpdRowData, ByVal lRowCo
     vRetVal(0) = SumArray(uSum.GrpTotal)
     '--- success
     PpdGetTotalsByPaymentTypes = vRetVal
+    Exit Function
+EH:
+    RaiseError FUNC_NAME
+End Function
+
+Public Function PpdIsReceiptClosed(uCtx As UcsPpdExecuteContext, sLastReceiptNo As String, ByVal dblAmount As Double) As Boolean
+    Const FUNC_NAME     As String = "PpdIsReceiptClosed"
+    
+    On Error GoTo EH
+    '--- receipt is closed by device only if last receipt is the committed one
+    If LenB(uCtx.ReceiptNo) = 0 Or LenB(Trim$(sLastReceiptNo)) = 0 Then
+        GoTo QH
+    End If
+    If Val(sLastReceiptNo) <> Val(uCtx.ReceiptNo) Then
+        GoTo QH
+    End If
+    '--- amount reported by device (if any) must match committed amount
+    If Abs(dblAmount) > DBL_EPSILON And Abs(Abs(dblAmount) - Abs(uCtx.ReceiptAmount)) > DBL_EPSILON Then
+        GoTo QH
+    End If
+    '--- success
+    PpdIsReceiptClosed = True
+QH:
     Exit Function
 EH:
     RaiseError FUNC_NAME
