@@ -163,7 +163,7 @@ Private Function pvQueueLoopAsync() As Boolean
     Const FUNC_NAME     As String = "pvQueueLoopAsync"
     
     On Error GoTo EH
-    m_oRecvConn.Execute Printf(STR_QUEUE_LOOP, m_sQueueName, -1), Options:=adCmdText Or adAsyncExecute Or adAsyncFetch
+    m_oRecvConn.Execute Printf(STR_QUEUE_LOOP, m_sQueueName, m_lQueueTimeout), Options:=adCmdText Or adAsyncExecute Or adAsyncFetch
     '--- success
     pvQueueLoopAsync = True
     Exit Function
@@ -321,7 +321,7 @@ Public Function TimerProc() As Long
         GoTo QH
     End If
     '--- if heart-beat timer is reached -> bad things must have happened to connection so re-open it
-    DebugLog MODULE_NAME, FUNC_NAME, Printf(T(LANG_QUEUE_HEARTBEAT), m_sQueueName, (m_lQueueTimeout) / 1000)
+    DebugLog MODULE_NAME, FUNC_NAME, Printf(T(LANG_QUEUE_HEARTBEAT), m_sQueueName, (m_lQueueTimeout + 3000) / 1000)
     If Not bRelease Then
         If Not pvQueueTerminate() Then
             bRelease = True
@@ -357,7 +357,7 @@ Private Sub pvRestartTimer()
     
     On Error GoTo EH
     '--- start heart-beat timer
-    Set m_pTimeoutTimer = InitFireOnceTimerThunk(Me, pvAddressOfTimerProc.TimerProc, Delay:=m_lQueueTimeout)
+    Set m_pTimeoutTimer = InitFireOnceTimerThunk(Me, pvAddressOfTimerProc.TimerProc, Delay:=m_lQueueTimeout + 3000)
     Exit Sub
 EH:
     PrintError FUNC_NAME
